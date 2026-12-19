@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import tempfile
 import threading
@@ -165,6 +166,19 @@ class SQLiteRegistryTests(unittest.TestCase):
     def test_memory_database_is_rejected_explicitly(self):
         with self.assertRaises(ValueError):
             TaskRegistry(":memory:")
+
+    def test_tilde_database_path_is_expanded_before_connect(self):
+        home = Path(self.temp.name) / "home"
+        home.mkdir()
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            registry = TaskRegistry("~/state/sanad.db")
+            registry.create_task(
+                task_id="tilde-path", goal="Persist under expanded home",
+                acceptance_criteria=["Database file exists"],
+            )
+        expected = home / "state" / "sanad.db"
+        self.assertTrue(expected.is_file())
+        self.assertEqual(registry.get_task("tilde-path").task_id, "tilde-path")
 
 
 if __name__ == "__main__":
