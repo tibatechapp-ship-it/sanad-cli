@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 from .dag import DependencyGraphError, TaskNode, build_execution_order
-from .state_machine import InvalidTransition, TaskStatus, transition
+from .state_machine import TaskStatus, transition
 
 T = TypeVar("T")
 _GENESIS_HASH = "0" * 64
@@ -102,8 +102,9 @@ class SQLiteStore:
             raise ValueError("busy_timeout_ms must be a positive integer")
         self.database = str(database)
         self.busy_timeout_ms = busy_timeout_ms
-        if self.database != ":memory:":
-            Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+        if self.database == ":memory:":
+            raise ValueError("use a file-backed SQLite database; :memory: is not supported")
+        Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
