@@ -46,9 +46,22 @@ class SchedulerDecisionTests(unittest.TestCase):
         )
 
     def test_invalid_limits_rejected(self):
-        for kwargs in ({"max_concurrency": 0}, {"max_concurrency": 2, "active_runs": -1}):
+        invalid = (
+            {"max_concurrency": 0},
+            {"max_concurrency": 2, "active_runs": -1},
+            {"max_concurrency": 1.5},
+            {"max_concurrency": 2, "active_runs": 0.5},
+            {"max_concurrency": True},
+        )
+        for kwargs in invalid:
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 dispatchable_task_ids([], **kwargs)
+
+    def test_string_status_is_normalized_and_unknown_status_rejected(self):
+        task = ScheduledTask("a", "ready")
+        self.assertIs(task.status, TaskStatus.READY)
+        with self.assertRaises(ValueError):
+            ScheduledTask("b", "not-a-status")
 
 
 if __name__ == "__main__":
