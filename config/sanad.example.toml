@@ -1,0 +1,21 @@
+# SANAD configuration example — specification only; no runtime loader exists yet.
+[general]
+profile = "local"
+read_only_by_default = true
+require_human_approval_for_write = true
+
+[scheduler]
+max_concurrency = 3
+default_timeout_seconds = 900
+max_attempts = 2
+
+[security]
+allow_network = false
+allow_shell = false
+redact_secrets_in_logs = true
+isolate_workspaces = true
+
+[logging]
+level = "info"
+include_model_prompts = false
+include_tool_secrets = false
