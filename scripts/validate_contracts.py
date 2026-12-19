@@ -9,7 +9,7 @@ from pathlib import Path
 try:
     from jsonschema import Draft202012Validator, FormatChecker
 except ImportError:
-    print("ERROR: install test dependencies with: python -m pip install -e '.[test]'")
+    print("ERROR: install test dependencies with: python -m pip install 'jsonschema>=4.23,<5'")
     raise SystemExit(2)
 
 ROOT = Path(__file__).resolve().parents[1]
