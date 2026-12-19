@@ -1,0 +1,9 @@
+[project]
+name = "sanad-contract-checks"
+version = "0.1.0"
+description = "Repository-local validation helpers for SANAD specifications"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
