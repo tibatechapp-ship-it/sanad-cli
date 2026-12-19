@@ -14,6 +14,12 @@ class ScheduledTask:
     status: TaskStatus
     depends_on: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        try:
+            object.__setattr__(self, "status", TaskStatus(self.status))
+        except ValueError as exc:
+            raise ValueError(f"unknown task status: {self.status}") from exc
+
 
 def tasks_ready_to_transition(tasks: Iterable[ScheduledTask]) -> tuple[str, ...]:
     """Return pending tasks whose dependencies have all succeeded.
@@ -42,9 +48,9 @@ def dispatchable_task_ids(
     active_runs: int = 0,
 ) -> tuple[str, ...]:
     """Select READY tasks under a concurrency cap; no execution is performed."""
-    if isinstance(max_concurrency, bool) or max_concurrency < 1:
+    if type(max_concurrency) is not int or max_concurrency < 1:
         raise ValueError("max_concurrency must be a positive integer")
-    if isinstance(active_runs, bool) or active_runs < 0:
+    if type(active_runs) is not int or active_runs < 0:
         raise ValueError("active_runs must be a non-negative integer")
 
     task_list = tuple(tasks)
