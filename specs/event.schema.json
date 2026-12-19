@@ -5,25 +5,97 @@
   "description": "Append-oriented audit event contract. It does not itself guarantee durable or tamper-proof storage.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "event_id", "event_type", "occurred_at", "task_id", "run_id", "source"],
+  "required": [
+    "schema_version",
+    "event_id",
+    "event_type",
+    "occurred_at",
+    "task_id",
+    "source"
+  ],
   "properties": {
-    "schema_version": { "const": "1.0" },
-    "event_id": { "type": "string", "minLength": 1, "maxLength": 128 },
-    "event_type": { "enum": ["task.created", "task.ready", "task.started", "task.blocked", "task.succeeded", "task.failed", "task.cancelled", "approval.requested", "approval.granted", "approval.denied", "artifact.created", "verification.completed"] },
-    "occurred_at": { "type": "string", "format": "date-time" },
-    "task_id": { "type": "string", "minLength": 1, "maxLength": 128 },
-    "run_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "schema_version": {
+      "const": "1.0"
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "event_type": {
+      "enum": [
+        "task.created",
+        "task.ready",
+        "task.started",
+        "task.blocked",
+        "task.succeeded",
+        "task.failed",
+        "task.cancelled",
+        "approval.requested",
+        "approval.granted",
+        "approval.denied",
+        "artifact.created",
+        "verification.completed"
+      ]
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "task_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "run_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "id"],
+      "required": [
+        "kind",
+        "id"
+      ],
       "properties": {
-        "kind": { "enum": ["user", "planner", "scheduler", "agent", "tool", "system"] },
-        "id": { "type": "string", "minLength": 1, "maxLength": 128 }
+        "kind": {
+          "enum": [
+            "user",
+            "planner",
+            "scheduler",
+            "agent",
+            "tool",
+            "system"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
       }
     },
-    "correlation_id": { "type": ["string", "null"], "maxLength": 128 },
-    "causation_id": { "type": ["string", "null"], "maxLength": 128 },
-    "payload": { "type": "object", "maxProperties": 128 }
+    "correlation_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "causation_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "payload": {
+      "type": "object",
+      "maxProperties": 128
+    }
   }
 }

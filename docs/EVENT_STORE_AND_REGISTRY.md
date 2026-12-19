@@ -6,6 +6,7 @@ This implementation persists task metadata and coordinator events locally. It do
 ## Transaction model
 - One SQLite transaction with `BEGIN IMMEDIATE` per write operation.
 - Task row mutation, event append, and idempotency receipt commit or roll back together.
+- Task IDs are checked against the published Task schema pattern before insertion.
 - Optimistic concurrency uses the task `version` in the UPDATE predicate.
 - SQLite WAL and `synchronous=FULL` are requested for file-backed databases; busy timeout is bounded.
 - Dependencies must already exist and must be SUCCEEDED before a task can transition to READY.

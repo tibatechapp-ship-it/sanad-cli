@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import uuid
 from dataclasses import asdict, dataclass
@@ -114,6 +115,7 @@ class SQLiteStore:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute(f"PRAGMA busy_timeout = {self.busy_timeout_ms}")
+        connection.execute("PRAGMA synchronous = FULL")
         return connection
 
     def initialize(self) -> None:
@@ -298,16 +300,19 @@ class TaskRegistry:
         idempotency_key: str | None = None,
         source_id: str = "local-user",
     ) -> TaskRecord:
-        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
-            raise ValueError("task_id must contain 1..128 characters")
+        if not isinstance(task_id, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", task_id) is None:
+            raise ValueError("task_id must match the SANAD task ID contract")
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 12000:
             raise ValueError("goal must contain 1..12000 characters")
         criteria = tuple(acceptance_criteria)
         dependencies = tuple(depends_on)
         if not criteria or len(criteria) > 100 or any(not isinstance(x, str) or not x.strip() or len(x) > 2000 for x in criteria):
             raise ValueError("acceptance_criteria must contain 1..100 non-empty strings (max 2000 chars)")
-        if len(dependencies) > 256 or any(not isinstance(x, str) or not x.strip() or len(x) > 128 for x in dependencies):
-            raise ValueError("depends_on must contain at most 256 valid task IDs")
+        if len(dependencies) > 256 or any(
+            not isinstance(x, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", x) is None
+            for x in dependencies
+        ):
+            raise ValueError("depends_on must contain at most 256 valid SANAD task IDs")
         if not isinstance(source_id, str) or not source_id.strip() or len(source_id) > 128:
             raise ValueError("source_id must contain 1..128 characters")
         request = {
