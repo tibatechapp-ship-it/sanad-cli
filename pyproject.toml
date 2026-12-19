@@ -1,9 +1,12 @@
 [project]
 name = "sanad-foundation"
 version = "0.1.0"
-description = "Contracts and engineering foundation for SANAD"
+description = "SANAD read-only terminal engineering agent foundation"
 requires-python = ">=3.11"
 dependencies = []
+
+[project.scripts]
+sanad = "sanad.cli:main"
 
 [project.optional-dependencies]
 test = ["jsonschema>=4.23,<5"]
