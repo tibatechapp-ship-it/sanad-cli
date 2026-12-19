@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-demo-001",
+  "event_type": "task.created",
+  "occurred_at": "2026-12-19T12:00:00Z",
+  "task_id": "task-demo-001",
+  "run_id": "run-demo-001",
+  "source": {
+    "kind": "user",
+    "id": "local-user"
+  },
+  "correlation_id": "corr-demo-001",
+  "causation_id": null,
+  "payload": {
+    "mode": "read_only"
+  }
+}
