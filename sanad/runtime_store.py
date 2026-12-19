@@ -75,7 +75,7 @@ class RuntimeCheckpointStore:
         db = sqlite3.connect(self.database, timeout=self.busy_timeout_ms / 1000,
                              isolation_level=None)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=?", (self.busy_timeout_ms,))
+        db.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
         db.execute("PRAGMA synchronous=FULL")
         return db
 
