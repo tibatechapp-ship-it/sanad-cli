@@ -15,7 +15,7 @@
 - فشل مغلق عند تعذر تطبيق السياسة أو حفظ سجل التدقيق.
 - مراجعة التراخيص قبل إعادة استخدام أي مكون.
 
-الاتجاه المعتمد موثق في [`docs/PRODUCT_DIRECTION.md`](docs/PRODUCT_DIRECTION.md)، والمعمارية التفصيلية في [`docs/TERMINAL_AGENT_ARCHITECTURE.md`](docs/TERMINAL_AGENT_ARCHITECTURE.md).
+الرؤية وميثاق الاستقلالية في [`docs/SANAD_VISION_AND_AUTONOMY.md`](docs/SANAD_VISION_AND_AUTONOMY.md)، وخطة التنفيذ المرحلية في [`docs/ROADMAP.md`](docs/ROADMAP.md). الاتجاه المنتجّي في [`docs/PRODUCT_DIRECTION.md`](docs/PRODUCT_DIRECTION.md)، والمعمارية التفصيلية في [`docs/TERMINAL_AGENT_ARCHITECTURE.md`](docs/TERMINAL_AGENT_ARCHITECTURE.md).
 
 ## خريطة المستودع
 - `docs/`: الميثاق واتجاه المنتج ومعمارية Terminal Agent والقرارات ونموذج المجال والأمن والتشغيل والاختبار وخطة التطوير.
