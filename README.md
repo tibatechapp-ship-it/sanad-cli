@@ -27,7 +27,7 @@
 يتطلب Python 3.11 أو أحدث. ثبّت اعتماد الاختبار ثم شغّل:
 
 ```sh
-python -m pip install -e ".[test]"
+python -m pip install "jsonschema>=4.23,<5"
 python scripts/validate_contracts.py
 python -m unittest discover -s tests -v
 ```
