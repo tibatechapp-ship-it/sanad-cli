@@ -6,6 +6,7 @@ agents, tools, or model requests.
 from __future__ import annotations
 
 import hashlib
+from contextlib import closing
 import json
 import re
 import sqlite3
@@ -120,7 +121,7 @@ class SQLiteStore:
         return connection
 
     def initialize(self) -> None:
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             if self.database != ":memory:":
                 connection.execute("PRAGMA journal_mode = WAL")
                 connection.execute("PRAGMA synchronous = FULL")
@@ -184,7 +185,7 @@ class EventStore:
     def list_events(self, *, task_id: str | None = None, limit: int = 1000) -> tuple[EventRecord, ...]:
         if type(limit) is not int or not 1 <= limit <= 10000:
             raise ValueError("limit must be an integer between 1 and 10000")
-        with self._store._connect() as connection:
+        with closing(self._store._connect()) as connection:
             if task_id is None:
                 rows = connection.execute(
                     "SELECT * FROM events ORDER BY sequence LIMIT ?", (limit,)
@@ -214,7 +215,7 @@ class EventStore:
 
     def verify_chain(self) -> bool:
         """Verify event ordering and hash links; this detects edits, not deletion by a privileged actor."""
-        with self._store._connect() as connection:
+        with closing(self._store._connect()) as connection:
             rows = connection.execute("SELECT * FROM events ORDER BY sequence").fetchall()
         previous_hash = _GENESIS_HASH
         expected_sequence = 1
@@ -356,7 +357,7 @@ class TaskRegistry:
         return self._store.transaction(operation)
 
     def get_task(self, task_id: str) -> TaskRecord:
-        with self._store._connect() as connection:
+        with closing(self._store._connect()) as connection:
             return self._get_task(connection, task_id)
 
     @staticmethod
@@ -367,7 +368,7 @@ class TaskRegistry:
         return _task_from_row(row)
 
     def list_tasks(self) -> tuple[TaskRecord, ...]:
-        with self._store._connect() as connection:
+        with closing(self._store._connect()) as connection:
             rows = connection.execute("SELECT * FROM tasks ORDER BY task_id").fetchall()
         return tuple(_task_from_row(row) for row in rows)
 
