@@ -5,7 +5,10 @@ description = "SANAD read-only terminal engineering agent foundation"
 requires-python = ">=3.11"
 dependencies = []
 
-[project.scripts]\nsanad = "sanad.cli:main"\n\n[project.optional-dependencies]
+[project.scripts]
+sanad = "sanad.cli:main"
+
+[project.optional-dependencies]
 test = ["jsonschema>=4.23,<5"]
 
 [tool.pytest.ini_options]
