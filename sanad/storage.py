@@ -101,11 +101,15 @@ class SQLiteStore:
     def __init__(self, database: str | Path, *, busy_timeout_ms: int = 5000) -> None:
         if type(busy_timeout_ms) is not int or busy_timeout_ms < 1:
             raise ValueError("busy_timeout_ms must be a positive integer")
-        self.database = str(database)
-        self.busy_timeout_ms = busy_timeout_ms
-        if self.database == ":memory:":
+        raw_database = str(database)
+        if raw_database == ":memory:":
             raise ValueError("use a file-backed SQLite database; :memory: is not supported")
-        Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+        # Resolve ~ and relative paths once so directory creation and SQLite connect
+        # always target the same file (sqlite3 does not expand shell-style ~ paths).
+        resolved_database = Path(raw_database).expanduser().resolve()
+        resolved_database.parent.mkdir(parents=True, exist_ok=True)
+        self.database = str(resolved_database)
+        self.busy_timeout_ms = busy_timeout_ms
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
