@@ -71,9 +71,10 @@ class ToolBroker:
         return handler(arguments)
 
     @staticmethod
-    def _require_keys(arguments: dict[str, Any], required: set[str], optional: set[str] = set()) -> None:
+    def _require_keys(arguments: dict[str, Any], required: set[str], optional: set[str] | None = None) -> None:
         keys = set(arguments)
-        if not required.issubset(keys) or not keys.issubset(required | optional):
+        optional_keys = optional or set()
+        if not required.issubset(keys) or not keys.issubset(required | optional_keys):
             raise ToolRequestError("tool arguments do not match the declared schema")
 
     def _list(self, arguments: dict[str, Any]) -> ToolResult:
