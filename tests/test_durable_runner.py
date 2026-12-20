@@ -76,6 +76,40 @@ class DurableRunnerTests(unittest.TestCase):
         self.assertEqual(result.status, TaskStatus.BLOCKED)
         self.assertIn("reconcile", result.summary)
         self.assertEqual(backend.execute_calls, 0)
+        saved = store.load("run-3")
+        self.assertEqual(saved.status, "blocked")
+        self.assertEqual(saved.state["phase"], "reconciliation_required")
+
+    def test_reconcile_completed_result_resumes_verification_without_replay(self):
+        backend = Backend([])
+        store = RuntimeCheckpointStore(self.db)
+        store.create(run_id="run-5", task_id="run-5", state={
+            "task": {"goal": "deploy", "workspace": "/workspace", "max_attempts": 2},
+            "plan": {"steps": ["deploy"], "acceptance_criteria": ["deployed"]},
+            "attempt": 1, "failures": [], "phase": "reconciliation_required",
+        }, status="blocked")
+        result = DurableTaskRunner(backend, store).reconcile_interrupted(
+            "run-5", outcome="completed",
+            execution=Execution(True, "deployment observed", ("deployment:id-123",)),
+        )
+        self.assertEqual(result.status, TaskStatus.COMPLETED)
+        self.assertEqual(backend.execute_calls, 0)
+        self.assertEqual(backend.verify_calls, 1)
+
+    def test_reconcile_unknown_remains_persistently_blocked(self):
+        backend = Backend([])
+        store = RuntimeCheckpointStore(self.db)
+        store.create(run_id="run-6", task_id="run-6", state={
+            "task": {"goal": "deploy", "workspace": "/workspace", "max_attempts": 2},
+            "plan": {"steps": ["deploy"], "acceptance_criteria": ["deployed"]},
+            "attempt": 1, "failures": [], "phase": "reconciliation_required",
+        }, status="blocked")
+        result = DurableTaskRunner(backend, store).reconcile_interrupted(
+            "run-6", outcome="unknown"
+        )
+        self.assertEqual(result.status, TaskStatus.BLOCKED)
+        self.assertEqual(store.load("run-6").status, "blocked")
+        self.assertEqual(backend.execute_calls, 0)
 
     def test_permission_boundary_is_persisted_as_blocked(self):
         backend = Backend([PermissionError("external write needs approval")])
