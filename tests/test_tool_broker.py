@@ -55,6 +55,27 @@ class ToolBrokerTests(unittest.TestCase):
         with self.assertRaises(ToolRequestError):
             broker.invoke("workspace.read", {"path": "src/hello.py", "encoding": "utf-8"})
 
+    def test_rejects_symlink_escape_for_reads_and_creates(self):
+        outside = self.root.parent / "outside-sanad"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("secret", encoding="utf-8")
+        link = self.root / "escape"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are unavailable on this platform")
+        broker = ToolBroker(self.manager, ToolPolicy(allow_create=True))
+        with self.assertRaises(ValueError):
+            broker.invoke("workspace.read", {"path": "escape/secret.txt"})
+        with self.assertRaises(ValueError):
+            broker.invoke("workspace.create", {"path": "escape/new.txt", "content": "blocked"})
+        self.assertFalse((outside / "new.txt").exists())
+
+    def test_list_capability_can_be_revoked(self):
+        broker = ToolBroker(self.manager, ToolPolicy(allow_list=False))
+        with self.assertRaises(ToolDenied):
+            broker.invoke("workspace.list", {})
+
     def test_enforces_read_and_write_size_limits(self):
         (self.root / "large.txt").write_text("123456", encoding="utf-8")
         broker = ToolBroker(self.manager, ToolPolicy(max_read_bytes=5, allow_create=True, max_write_bytes=4))
