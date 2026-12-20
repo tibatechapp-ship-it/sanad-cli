@@ -11,6 +11,8 @@ from .storage import (
     DependencyNotReady, EventStore, IdempotencyConflict,
     TaskRegistry, TaskRecord, VersionConflict,
 )
+from .tool_broker import ToolBroker, ToolDenied, ToolPolicy, ToolRequestError, ToolResult
+from .workspace import WorkspaceError, WorkspaceManager
 
 __all__ = [
     "CheckpointConflict", "CheckpointError", "CheckpointNotFound",
@@ -19,4 +21,6 @@ __all__ = [
     "build_execution_order", "dispatchable_task_ids", "tasks_ready_to_transition",
     "transition", "DependencyNotReady", "EventStore", "IdempotencyConflict",
     "TaskRegistry", "TaskRecord", "VersionConflict",
+    "ToolBroker", "ToolDenied", "ToolPolicy", "ToolRequestError", "ToolResult",
+    "WorkspaceError", "WorkspaceManager",
 ]
