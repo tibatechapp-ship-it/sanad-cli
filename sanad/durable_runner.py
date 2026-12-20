@@ -66,10 +66,55 @@ class DurableTaskRunner:
                               tuple(state.get("failures", ())))
         if state.get("phase") == "executing":
             reason = ("execution was interrupted while a backend call may have been in flight; "
-                      "reconcile side effects before creating a new run")
+                      "reconcile side effects before resuming")
+            state.update(phase="reconciliation_required", summary=reason,
+                         failures=[reason])
+            self._save(run_id, checkpoint, state, "blocked")
             return TaskResult(TaskStatus.BLOCKED, state.get("attempt", 0), reason,
                               failures=(reason,))
+        if state.get("phase") == "reconciliation_required":
+            reason = state.get("summary", "execution requires reconciliation")
+            return TaskResult(TaskStatus.BLOCKED, state.get("attempt", 0), reason,
+                              failures=tuple(state.get("failures", (reason,))))
         return self._advance(run_id)
+
+    def reconcile_interrupted(
+        self, run_id: str, *, outcome: str, execution: Execution | None = None
+    ) -> TaskResult:
+        """Resolve an interrupted backend call only after external evidence review.
+
+        outcome='completed' supplies the observed result for verification;
+        outcome='not_started' explicitly authorizes a fresh execution attempt;
+        outcome='unknown' keeps the run blocked and records the uncertainty.
+        """
+        if outcome not in {"completed", "not_started", "unknown"}:
+            raise ValueError("outcome must be completed, not_started, or unknown")
+        checkpoint = self.store.load(run_id)
+        state = checkpoint.state
+        if state.get("phase") != "reconciliation_required":
+            raise ValueError("run is not awaiting interruption reconciliation")
+        if outcome == "completed":
+            if execution is None:
+                raise ValueError("completed outcome requires observed execution details")
+            state["execution"] = self._execution_dict(execution)
+            state["phase"] = "verification_pending"
+            state.pop("summary", None)
+            state["failures"] = []
+            checkpoint = self._save(run_id, checkpoint, state, "running")
+            return self._advance(run_id)
+        if outcome == "not_started":
+            if execution is not None:
+                raise ValueError("execution details are not valid for not_started")
+            state["phase"] = "ready_to_execute"
+            state.pop("summary", None)
+            state["failures"] = []
+            checkpoint = self._save(run_id, checkpoint, state, "running")
+            return self._advance(run_id)
+        reason = "execution outcome remains unknown; manual investigation is required"
+        state.update(phase="reconciliation_required", summary=reason, failures=[reason])
+        self._save(run_id, checkpoint, state, "blocked")
+        return TaskResult(TaskStatus.BLOCKED, state.get("attempt", 0), reason,
+                          failures=(reason,))
 
     def _save(self, run_id: str, checkpoint: Any, state: dict[str, Any],
               status: str = "running") -> Any:
