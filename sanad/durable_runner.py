@@ -1,0 +1,135 @@
+"""Crash-aware durable execution for SANAD task runs.
+
+A checkpoint is written before and after each backend execution call. If the
+process dies while a tool call is in flight, resume refuses to replay it:
+the caller must reconcile possible side effects first.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from .runtime_store import CheckpointConflict, RuntimeCheckpointStore
+from .task_runner import (
+    AgentBackend, Execution, Plan, Task, TaskResult, TaskStatus, Verification,
+)
+
+
+class DurableTaskRunner:
+    def __init__(self, backend: AgentBackend, store: RuntimeCheckpointStore) -> None:
+        self.backend = backend
+        self.store = store
+
+    @staticmethod
+    def _plan_dict(plan: Plan) -> dict[str, Any]:
+        return {"steps": list(plan.steps), "acceptance_criteria": list(plan.acceptance_criteria)}
+
+    @staticmethod
+    def _plan(value: dict[str, Any]) -> Plan:
+        return Plan(tuple(value["steps"]), tuple(value["acceptance_criteria"]))
+
+    @staticmethod
+    def _execution_dict(value: Execution) -> dict[str, Any]:
+        return {"changed": value.changed, "summary": value.summary,
+                "evidence": list(value.evidence), "blocked_reason": value.blocked_reason}
+
+    @staticmethod
+    def _execution(value: dict[str, Any]) -> Execution:
+        return Execution(bool(value["changed"]), str(value["summary"]),
+                         tuple(value.get("evidence", ())), value.get("blocked_reason"))
+
+    @staticmethod
+    def _task_dict(task: Task) -> dict[str, Any]:
+        return {"goal": task.goal, "workspace": task.workspace, "max_attempts": task.max_attempts}
+
+    @staticmethod
+    def _task(value: dict[str, Any]) -> Task:
+        return Task(value["goal"], value["workspace"], value["max_attempts"])
+
+    def start(self, run_id: str, task: Task) -> TaskResult:
+        plan = self.backend.plan(task, ())
+        self.store.create(
+            run_id=run_id, task_id=run_id,
+            state={"task": self._task_dict(task), "plan": self._plan_dict(plan),
+                   "attempt": 1, "failures": [], "phase": "ready_to_execute"},
+            status="running",
+        )
+        return self._advance(run_id)
+
+    def resume(self, run_id: str) -> TaskResult:
+        checkpoint = self.store.load(run_id)
+        state = checkpoint.state
+        if checkpoint.status in {"completed", "blocked", "failed"}:
+            status = TaskStatus(checkpoint.status)
+            return TaskResult(status, state.get("attempt", 0),
+                              state.get("summary", "run is already terminal"),
+                              tuple(state.get("evidence", ())),
+                              tuple(state.get("failures", ())))
+        if state.get("phase") == "executing":
+            reason = ("execution was interrupted while a backend call may have been in flight; "
+                      "reconcile side effects before creating a new run")
+            return TaskResult(TaskStatus.BLOCKED, state.get("attempt", 0), reason,
+                              failures=(reason,))
+        return self._advance(run_id)
+
+    def _save(self, run_id: str, checkpoint: Any, state: dict[str, Any],
+              status: str = "running") -> Any:
+        return self.store.save(run_id, expected_revision=checkpoint.revision,
+                               state=state, status=status)
+
+    def _advance(self, run_id: str) -> TaskResult:
+        checkpoint = self.store.load(run_id)
+        state = checkpoint.state
+        task = self._task(state["task"])
+        while True:
+            phase = state["phase"]
+            attempt = state["attempt"]
+            plan = self._plan(state["plan"])
+
+            if phase == "ready_to_execute":
+                state["phase"] = "executing"
+                checkpoint = self._save(run_id, checkpoint, state)
+                try:
+                    execution = self.backend.execute(task, plan, attempt)
+                except PermissionError as exc:
+                    reason = str(exc) or "execution requires an unavailable permission"
+                    state.update(phase="terminal", summary=reason, failures=[reason])
+                    self._save(run_id, checkpoint, state, "blocked")
+                    return TaskResult(TaskStatus.BLOCKED, attempt, reason, failures=(reason,))
+                state["execution"] = self._execution_dict(execution)
+                state["phase"] = "verification_pending"
+                checkpoint = self._save(run_id, checkpoint, state)
+
+            if state["phase"] == "verification_pending":
+                execution = self._execution(state["execution"])
+                if execution.blocked_reason:
+                    reason = execution.blocked_reason
+                    state.update(phase="terminal", summary=execution.summary,
+                                 failures=[reason], evidence=list(execution.evidence))
+                    self._save(run_id, checkpoint, state, "blocked")
+                    return TaskResult(TaskStatus.BLOCKED, attempt, execution.summary,
+                                      execution.evidence, (reason,))
+                verification = self.backend.verify(task, plan, execution)
+                evidence = tuple(dict.fromkeys(execution.evidence + verification.evidence))
+                if verification.passed and verification.evidence:
+                    state.update(phase="terminal", summary=execution.summary,
+                                 evidence=list(evidence), failures=[])
+                    self._save(run_id, checkpoint, state, "completed")
+                    return TaskResult(TaskStatus.COMPLETED, attempt, execution.summary, evidence)
+                failures = verification.failures or (
+                    ("verifier passed without evidence",) if verification.passed
+                    else ("verification did not pass",)
+                )
+                state["failures"] = list(failures)
+                state["evidence"] = list(evidence)
+                if attempt >= task.max_attempts:
+                    summary = "maximum repair attempts reached"
+                    state.update(phase="terminal", summary=summary)
+                    self._save(run_id, checkpoint, state, "failed")
+                    return TaskResult(TaskStatus.FAILED, attempt, summary, evidence, failures)
+                next_plan = self.backend.repair_plan(task, failures, attempt + 1)
+                state.update(plan=self._plan_dict(next_plan), attempt=attempt + 1,
+                             phase="ready_to_execute")
+                checkpoint = self._save(run_id, checkpoint, state)
+                continue
+
+            raise RuntimeError(f"unsupported durable run phase: {phase}")
