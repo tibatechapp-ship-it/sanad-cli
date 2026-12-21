@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .command_execution import COMMAND_IDS, RestrictedCommandRunner
 from .workspace import WorkspaceManager
 
 
@@ -32,6 +33,9 @@ class ToolPolicy:
     allow_create: bool = False
     max_read_bytes: int = 1_048_576
     max_write_bytes: int = 1_048_576
+    allowed_commands: tuple[str, ...] = ()
+    command_timeout_seconds: int = 120
+    max_command_output_bytes: int = 1_048_576
 
     def __post_init__(self) -> None:
         for name in ("allow_list", "allow_read", "allow_create"):
@@ -41,6 +45,17 @@ class ToolPolicy:
             value = getattr(self, name)
             if type(value) is not int or not 1 <= value <= 16_777_216:
                 raise ValueError(f"{name} must be between 1 and 16777216")
+        if not isinstance(self.allowed_commands, tuple):
+            raise TypeError("allowed_commands must be a tuple of command IDs")
+        if len(set(self.allowed_commands)) != len(self.allowed_commands) or any(
+            not isinstance(item, str) or item not in COMMAND_IDS
+            for item in self.allowed_commands
+        ):
+            raise ValueError("allowed_commands contains an unknown or duplicate command ID")
+        if type(self.command_timeout_seconds) is not int or not 1 <= self.command_timeout_seconds <= 600:
+            raise ValueError("command_timeout_seconds must be between 1 and 600")
+        if type(self.max_command_output_bytes) is not int or not 1024 <= self.max_command_output_bytes <= 10_485_760:
+            raise ValueError("max_command_output_bytes must be between 1024 and 10485760")
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +71,12 @@ class ToolBroker:
     def __init__(self, workspace: WorkspaceManager, policy: ToolPolicy | None = None) -> None:
         self.workspace = workspace
         self.policy = policy or ToolPolicy()
+        self.command_runner = RestrictedCommandRunner(
+            workspace,
+            allowed_commands=self.policy.allowed_commands,
+            timeout_seconds=self.policy.command_timeout_seconds,
+            max_output_bytes=self.policy.max_command_output_bytes,
+        )
 
     def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         if not isinstance(name, str) or not isinstance(arguments, dict):
@@ -64,6 +85,7 @@ class ToolBroker:
             "workspace.list": self._list,
             "workspace.read": self._read,
             "workspace.create": self._create,
+            "process.run": self._run_command,
         }
         handler = dispatch.get(name)
         if handler is None:
@@ -114,6 +136,38 @@ class ToolBroker:
         relative = target.relative_to(self.workspace.root).as_posix()
         return ToolResult("workspace.read", {"path": relative, "content": decoded},
                           (f"sha256:{digest}", f"workspace.read:{relative}"))
+
+    def _run_command(self, arguments: dict[str, Any]) -> ToolResult:
+        self._require_keys(arguments, {"command_id"})
+        command_id = arguments["command_id"]
+        if not isinstance(command_id, str):
+            raise ToolRequestError("command_id must be a string")
+        if command_id not in self.policy.allowed_commands:
+            raise ToolDenied("process command capability is not granted")
+        try:
+            outcome = self.command_runner.run(command_id)
+        except PermissionError:
+            raise
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ToolRequestError(str(exc)) from exc
+        import hashlib
+        output_hash = hashlib.sha256(outcome.stdout.encode("utf-8")).hexdigest()
+        data = {
+            "command_id": outcome.command_id,
+            "argv": list(outcome.argv),
+            "cwd": outcome.cwd,
+            "exit_code": outcome.exit_code,
+            "stdout": outcome.stdout,
+            "timed_out": outcome.timed_out,
+            "output_limited": outcome.output_limited,
+            "duration_ms": outcome.duration_ms,
+            "stdout_sha256": output_hash,
+        }
+        evidence = (
+            f"command:{command_id}:exit:{outcome.exit_code}",
+            f"sha256:{output_hash}",
+        )
+        return ToolResult("process.run", data, evidence)
 
     def _create(self, arguments: dict[str, Any]) -> ToolResult:
         if not self.policy.allow_create:
