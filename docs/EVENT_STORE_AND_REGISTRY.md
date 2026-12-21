@@ -47,3 +47,12 @@ Before dispatch, one SQLite transaction appends `tool.invocation.accepted` and `
 A repeated call ID is rejected. `list_pending()` exposes surviving `started` events without a terminal event. `reconcile_interrupted()` records an externally supported `completed` or `not_started` outcome; both require evidence references. An `unknown` outcome remains pending. Reconciliation never replays the tool; a proven `not_started` operation must use a fresh call ID for any later attempt. This is an at-most-once replay guard, not an exactly-once guarantee for external side effects.
 
 The runtime checkpoint and task event store may use the same SQLite file or separate files. Event append failure before dispatch prevents execution. Failure to append the terminal event after a tool side effect leaves the durable `started` event as an unresolved invocation requiring reconciliation.
+
+
+## Runtime gate for audited tool calls
+
+When a durable runner is configured with an `AuditedToolBroker`, it checks pending calls for the checkpoint's exact task/run before resuming and again before marking a verified run complete. An unresolved or `unknown` call moves the checkpoint to `tool_reconciliation_required` and keeps the run blocked. Once all calls are reconciled, a previously saved verification phase can resume without replaying the backend execution. If the saved phase was `executing`, the enclosing backend call remains separately subject to backend interruption reconciliation.
+
+The runtime gate is opt-in at construction time for compatibility: production wiring must pass the same `AuditedToolBroker` instance to `DurableTaskRunner`. Event history scans used by pending-call detection are unbounded (`list_events(limit=None)`) so old pending calls are not silently omitted by a fixed 10,000-event window.
+
+The runtime checkpoint and tool event store are not guaranteed to share one SQLite transaction. The gate is a fail-closed orchestration check, not a distributed transaction or an exactly-once guarantee. Evidence references supplied during reconciliation are recorded but are not independently authenticated by this layer.
