@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from .runtime_store import RuntimeCheckpointStore
 from .storage import EventRecord, TaskRecord, TaskRegistry
-from .tool_broker import ToolBroker, ToolPolicy, ToolResult
+from .tool_broker import ToolBroker, ToolDenied, ToolPolicy, ToolResult
 
 
 class ToolInvocationConflict(RuntimeError):
@@ -115,6 +115,14 @@ class AuditedToolBroker:
         scoped_broker = ToolBroker(self.broker.workspace, policy)
         try:
             result = scoped_broker.invoke(name, arguments)
+        except ToolDenied as exc:
+            self._append(
+                event_type="tool.invocation.denied", task_id=task_id, run_id=run_id,
+                call_id=tool_call_id,
+                payload={"tool": name, "error_type": type(exc).__name__,
+                         "started_event_hash": started.event_hash},
+            )
+            raise
         except Exception as exc:
             # Store only exception class; exception text may contain paths or secrets.
             self._append(
