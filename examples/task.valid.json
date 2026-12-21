@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "task_id": "task-demo-001",
+  "goal": "تحقق من بنية ملفات العقود دون تعديل المستودع",
+  "status": "pending",
+  "depends_on": [],
+  "acceptance_criteria": [
+    "تنتهي أداة التحقق برمز صفر",
+    "لا يتم تعديل أي ملف"
+  ],
+  "allowed_tools": [
+    "contract-validator"
+  ],
+  "timeout_seconds": 120,
+  "max_attempts": 1,
+  "requires_human_approval": true
+}
