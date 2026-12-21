@@ -70,6 +70,13 @@ class RuntimeCheckpointStore:
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_runtime_task ON runtime_checkpoints(task_id)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS runtime_tool_gates (
+                    run_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL CHECK(status IN ('open', 'closed')),
+                    updated_at TEXT NOT NULL
+                )
+            """)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database, timeout=self.busy_timeout_ms / 1000,
