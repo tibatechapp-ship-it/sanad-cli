@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -59,15 +60,17 @@ class RestrictedCommandRunnerTests(unittest.TestCase):
             self.manager, allowed_commands=("git.status",), max_output_bytes=1024,
         )
         fake = FakeProcess(b"hello from fake git")
-        with patch("sanad.command_execution._command_argv", return_value=("git", "status")), \\
-             patch("sanad.command_execution.subprocess.Popen", return_value=fake) as popen:
+        with (
+            patch("sanad.command_execution._command_argv", return_value=("git", "status")),
+            patch("sanad.command_execution.subprocess.Popen", return_value=fake) as popen,
+        ):
             outcome = runner.run("git.status")
         self.assertEqual(outcome.stdout, "hello from fake git")
         self.assertEqual(outcome.exit_code, 0)
         kwargs = popen.call_args.kwargs
         self.assertIs(kwargs["shell"], False)
-        self.assertIs(kwargs["stdin"], __import__("subprocess").DEVNULL)
-        self.assertIs(kwargs["stderr"], __import__("subprocess").STDOUT)
+        self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertIs(kwargs["stderr"], subprocess.STDOUT)
         self.assertEqual(kwargs["cwd"], str(self.root))
         self.assertTrue(kwargs["start_new_session"])
 
@@ -76,8 +79,10 @@ class RestrictedCommandRunnerTests(unittest.TestCase):
             self.manager, allowed_commands=("git.status",), max_output_bytes=1024,
         )
         fake = FakeProcess(b"x" * 4096)
-        with patch("sanad.command_execution._command_argv", return_value=("git", "status")), \\
-             patch("sanad.command_execution.subprocess.Popen", return_value=fake):
+        with (
+            patch("sanad.command_execution._command_argv", return_value=("git", "status")),
+            patch("sanad.command_execution.subprocess.Popen", return_value=fake),
+        ):
             outcome = runner.run("git.status")
         self.assertTrue(outcome.output_limited)
         self.assertEqual(len(outcome.stdout.encode("utf-8")), 1024)
