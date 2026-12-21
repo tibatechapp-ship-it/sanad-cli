@@ -77,7 +77,7 @@ class AuditedToolBroker:
 
     def list_pending(self, *, task_id: str | None = None) -> tuple[PendingToolInvocation, ...]:
         """Return started calls without a terminal or successful reconciliation event."""
-        events = self.registry.events.list_events(task_id=task_id, limit=10000)
+        events = self.registry.events.list_events(task_id=task_id, limit=None)
         grouped: dict[tuple[str, str], list[EventRecord]] = {}
         for event in events:
             if event.source_kind == "tool":
@@ -109,7 +109,7 @@ class AuditedToolBroker:
             raise ValueError("evidence references must be non-empty strings of at most 512 characters")
         if outcome in {"completed", "not_started"} and not refs:
             raise ValueError("completed/not_started reconciliation requires evidence references")
-        history = [event for event in self.registry.events.list_events(task_id=task_id, limit=10000)
+        history = [event for event in self.registry.events.list_events(task_id=task_id, limit=None)
                    if event.source_kind == "tool" and event.source_id == tool_call_id]
         started = next((event for event in history
                         if event.event_type == "tool.invocation.started"), None)
