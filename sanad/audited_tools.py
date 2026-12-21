@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .runtime_store import RuntimeCheckpointStore
-from .storage import EventRecord, TaskRecord, TaskRegistry
+from .storage import EventRecord, TaskRecord, TaskRegistry, _utc_now
 from .tool_broker import ToolBroker, ToolDenied, ToolPolicy, ToolResult
 
 
@@ -124,7 +124,7 @@ class AuditedToolBroker:
             ).fetchone()
             if pending is not None:
                 return False
-            now = _utc_now()
+            now = _now()
             connection.execute(
                 """INSERT INTO runtime_tool_gates(run_id, status, updated_at)
                    VALUES (?, 'closed', ?)
@@ -152,7 +152,7 @@ class AuditedToolBroker:
                 grouped.setdefault((event.task_id, event.source_id), []).append(event)
         pending = []
         terminal = {"tool.invocation.completed", "tool.invocation.denied",
-                    "tool.invocation.failed", "tool.invocation.reconciled"}
+                    "tool.invocation.reconciled"}
         for (bound_task, call_id), history in grouped.items():
             if not any(e.event_type == "tool.invocation.started" for e in history):
                 continue
@@ -184,7 +184,7 @@ class AuditedToolBroker:
                    ORDER BY sequence""",
                 (task_id, tool_call_id),
             ).fetchall()
-            history = [self.registry.events._record(row) for row in rows]
+            history = [self.registry.events._event_from_row(row) for row in rows]
             started = next((event for event in history
                             if event.event_type == "tool.invocation.started"), None)
             if started is None or started.run_id != run_id:
