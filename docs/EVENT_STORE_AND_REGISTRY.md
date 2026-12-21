@@ -36,3 +36,14 @@ ready = registry.transition_task(
 )
 assert registry.events.verify_chain()
 ```
+
+
+## Tool invocation audit lifecycle
+
+`AuditedToolBroker` binds each workspace call to an existing RUNNING task and a durable runtime checkpoint whose `task_id` matches the request. A task-specific policy resolver supplies the capabilities used for that invocation.
+
+Before dispatch, one SQLite transaction appends `tool.invocation.accepted` and `tool.invocation.started`. After dispatch it appends one of `tool.invocation.completed`, `tool.invocation.denied`, or `tool.invocation.failed`. Events carry the task ID, run ID, call ID, tool name, argument digest, result digest, and evidence references; raw arguments, contents, and exception messages are excluded.
+
+A repeated call ID is rejected. A surviving `started` event without a terminal event is an interrupted/unknown invocation and must be reconciled from external evidence; it must not be replayed automatically. This is an at-most-once replay guard, not an exactly-once guarantee for external side effects.
+
+The runtime checkpoint and task event store may use the same SQLite file or separate files. Event append failure before dispatch prevents execution. Failure to append the terminal event after a tool side effect leaves the durable `started` event as an unresolved invocation requiring reconciliation.
