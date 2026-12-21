@@ -32,6 +32,26 @@ class FakeProcess:
         self.returncode = -9
 
 
+class HangingFakeProcess(FakeProcess):
+    def __init__(self):
+        read_fd, self.write_fd = os.pipe()
+        self.stdout = os.fdopen(read_fd, "rb", buffering=0)
+        self.pid = 2_000_000_000
+        self.returncode = None
+        self.killed = False
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+        os.close(self.write_fd)
+
+
 class RestrictedCommandRunnerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -87,6 +107,21 @@ class RestrictedCommandRunnerTests(unittest.TestCase):
         self.assertTrue(outcome.output_limited)
         self.assertEqual(len(outcome.stdout.encode("utf-8")), 1024)
         self.assertTrue(fake.killed)
+
+    def test_timeout_kills_process_group(self):
+        runner = RestrictedCommandRunner(
+            self.manager, allowed_commands=("git.status",),
+            timeout_seconds=1, max_output_bytes=1024,
+        )
+        fake = HangingFakeProcess()
+        with (
+            patch("sanad.command_execution._command_argv", return_value=("git", "status")),
+            patch("sanad.command_execution.subprocess.Popen", return_value=fake),
+        ):
+            outcome = runner.run("git.status")
+        self.assertTrue(outcome.timed_out)
+        self.assertTrue(fake.killed)
+        self.assertEqual(outcome.exit_code, -9)
 
     def test_tool_broker_requires_task_capability_and_rejects_raw_argv(self):
         broker = ToolBroker(self.manager)
