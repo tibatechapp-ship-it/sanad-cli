@@ -60,6 +60,8 @@ class AuditedToolBroker:
     ) -> None:
         if not callable(policy_for_task):
             raise TypeError("policy_for_task must be callable")
+        if registry._store.database != runtime.database:
+            raise ValueError("TaskRegistry and RuntimeCheckpointStore must share one SQLite database for atomic tool gating")
         self.broker = broker
         self.registry = registry
         self.runtime = runtime
@@ -74,6 +76,72 @@ class AuditedToolBroker:
                 payload=payload,
             )
         )
+
+    def finalize_run_if_no_pending(
+        self, *, run_id: str, expected_revision: int, state: dict[str, Any],
+    ) -> bool:
+        """Atomically close the tool gate and complete the runtime checkpoint.
+
+        Invocation start and finalization serialize on the same SQLite write
+        transaction. A started call wins before completion, or the closed gate
+        rejects a later call; there is no check-then-complete race.
+        """
+        from .runtime_store import CheckpointConflict, CheckpointNotFound, _now, _json
+
+        def finalize(connection):
+            checkpoint = connection.execute(
+                "SELECT task_id, status, revision FROM runtime_checkpoints WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if checkpoint is None:
+                raise CheckpointNotFound(run_id)
+            if checkpoint["revision"] != expected_revision:
+                raise CheckpointConflict(
+                    f"run {run_id} revision is {checkpoint['revision']}; expected {expected_revision}"
+                )
+            if checkpoint["status"] != "running":
+                raise ToolInvocationBindingError("only a running checkpoint can be finalized")
+            task_id = checkpoint["task_id"]
+            pending = connection.execute(
+                """SELECT started.source_id
+                   FROM events AS started
+                   WHERE started.task_id=? AND started.run_id=?
+                     AND started.source_kind='tool'
+                     AND started.event_type='tool.invocation.started'
+                     AND NOT EXISTS (
+                         SELECT 1 FROM events AS terminal
+                         WHERE terminal.task_id=started.task_id
+                           AND terminal.source_kind='tool'
+                           AND terminal.source_id=started.source_id
+                           AND terminal.event_type IN (
+                               'tool.invocation.completed',
+                               'tool.invocation.denied',
+                               'tool.invocation.reconciled'
+                           )
+                     )
+                   LIMIT 1""",
+                (task_id, run_id),
+            ).fetchone()
+            if pending is not None:
+                return False
+            now = _utc_now()
+            connection.execute(
+                """INSERT INTO runtime_tool_gates(run_id, status, updated_at)
+                   VALUES (?, 'closed', ?)
+                   ON CONFLICT(run_id) DO UPDATE SET status='closed', updated_at=excluded.updated_at""",
+                (run_id, now),
+            )
+            cursor = connection.execute(
+                """UPDATE runtime_checkpoints
+                   SET state_json=?, status='completed', revision=revision+1, updated_at=?
+                   WHERE run_id=? AND revision=? AND status='running'""",
+                (_json(state), now, run_id, expected_revision),
+            )
+            if cursor.rowcount != 1:
+                raise CheckpointConflict(f"concurrent completion detected for run {run_id}")
+            return True
+
+        return self.registry._store.transaction(finalize)
 
     def list_pending(self, *, task_id: str | None = None) -> tuple[PendingToolInvocation, ...]:
         """Return started calls without a terminal or successful reconciliation event."""
@@ -109,25 +177,32 @@ class AuditedToolBroker:
             raise ValueError("evidence references must be non-empty strings of at most 512 characters")
         if outcome in {"completed", "not_started"} and not refs:
             raise ValueError("completed/not_started reconciliation requires evidence references")
-        history = [event for event in self.registry.events.list_events(task_id=task_id, limit=None)
-                   if event.source_kind == "tool" and event.source_id == tool_call_id]
-        started = next((event for event in history
-                        if event.event_type == "tool.invocation.started"), None)
-        if started is None or started.run_id != run_id:
-            raise ToolInvocationBindingError("no matching started invocation exists")
-        if any(event.event_type in {
-            "tool.invocation.completed", "tool.invocation.denied",
-            "tool.invocation.failed", "tool.invocation.reconciled",
-        } for event in history):
-            raise ToolInvocationConflict("invocation already has a terminal event")
-        event_type = ("tool.invocation.reconciled" if outcome != "unknown"
-                      else "tool.invocation.reconciliation_unknown")
-        return self._append(
-            event_type=event_type, task_id=task_id, run_id=run_id,
-            call_id=tool_call_id,
-            payload={"outcome": outcome, "evidence": list(refs),
-                     "started_event_hash": started.event_hash},
-        )
+        def reconcile(connection):
+            rows = connection.execute(
+                """SELECT * FROM events
+                   WHERE task_id=? AND source_kind='tool' AND source_id=?
+                   ORDER BY sequence""",
+                (task_id, tool_call_id),
+            ).fetchall()
+            history = [self.registry.events._record(row) for row in rows]
+            started = next((event for event in history
+                            if event.event_type == "tool.invocation.started"), None)
+            if started is None or started.run_id != run_id:
+                raise ToolInvocationBindingError("no matching started invocation exists")
+            if any(event.event_type in {
+                "tool.invocation.completed", "tool.invocation.denied",
+                "tool.invocation.reconciled",
+            } for event in history):
+                raise ToolInvocationConflict("invocation already has a terminal event")
+            event_type = ("tool.invocation.reconciled" if outcome != "unknown"
+                          else "tool.invocation.reconciliation_unknown")
+            return TaskRegistry._append_event(
+                connection, event_type=event_type, task_id=task_id,
+                run_id=run_id, source_kind="tool", source_id=tool_call_id,
+                payload={"outcome": outcome, "evidence": list(refs),
+                         "started_event_hash": started.event_hash},
+            )
+        return self.registry._store.transaction(reconcile)
 
     def invoke(
         self, *, task_id: str, run_id: str, tool_call_id: str,
@@ -156,6 +231,30 @@ class AuditedToolBroker:
 
         # The accepted/started pair is durable before any workspace side effect.
         def start_events(connection):
+            # Recheck task/run state and the run gate in the same write transaction
+            # that records "started", so finalization cannot race a new invocation.
+            current_checkpoint = connection.execute(
+                "SELECT task_id, status FROM runtime_checkpoints WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            current_task = connection.execute(
+                "SELECT status FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            if (current_checkpoint is None or current_checkpoint["task_id"] != task_id
+                    or current_checkpoint["status"] != "running"
+                    or current_task is None or current_task["status"] != "running"):
+                raise ToolInvocationBindingError("task/run is no longer active")
+            gate = connection.execute(
+                "SELECT status FROM runtime_tool_gates WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if gate is not None and gate["status"] == "closed":
+                raise ToolInvocationBindingError("runtime tool gate is closed")
+            connection.execute(
+                """INSERT INTO runtime_tool_gates(run_id, status, updated_at)
+                   VALUES (?, 'open', ?)
+                   ON CONFLICT(run_id) DO NOTHING""",
+                (run_id, _utc_now()),
+            )
             prior = connection.execute(
                 "SELECT event_type FROM events WHERE task_id=? AND source_kind='tool' AND source_id=?",
                 (task_id, tool_call_id),
@@ -188,15 +287,9 @@ class AuditedToolBroker:
                          "started_event_hash": started.event_hash},
             )
             raise
-        except Exception as exc:
-            # Store only exception class; exception text may contain paths or secrets.
-            self._append(
-                event_type="tool.invocation.failed", task_id=task_id, run_id=run_id,
-                call_id=tool_call_id,
-                payload={"tool": name, "error_type": type(exc).__name__,
-                         "started_event_hash": started.event_hash},
-            )
-            raise
+        # Any other exception leaves the durable "started" event pending.
+        # The operation may have produced an external side effect before failing;
+        # callers must reconcile it rather than treating the exception as proof of no-op.
 
         result_hash = hashlib.sha256(_canonical({
             "tool": result.tool, "data": result.data, "evidence": list(result.evidence),
