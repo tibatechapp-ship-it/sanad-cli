@@ -186,13 +186,23 @@ class EventStore:
     def __init__(self, database: str | Path) -> None:
         self._store = SQLiteStore(database)
 
-    def list_events(self, *, task_id: str | None = None, limit: int = 1000) -> tuple[EventRecord, ...]:
-        if type(limit) is not int or not 1 <= limit <= 10000:
-            raise ValueError("limit must be an integer between 1 and 10000")
+    def list_events(self, *, task_id: str | None = None,
+                    limit: int | None = 1000) -> tuple[EventRecord, ...]:
+        """List events in sequence order; limit=None reads the complete history."""
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 10000):
+            raise ValueError("limit must be None or an integer between 1 and 10000")
         with closing(self._store._connect()) as connection:
-            if task_id is None:
+            if task_id is None and limit is None:
+                rows = connection.execute(
+                    "SELECT * FROM events ORDER BY sequence"
+                ).fetchall()
+            elif task_id is None:
                 rows = connection.execute(
                     "SELECT * FROM events ORDER BY sequence LIMIT ?", (limit,)
+                ).fetchall()
+            elif limit is None:
+                rows = connection.execute(
+                    "SELECT * FROM events WHERE task_id = ? ORDER BY sequence", (task_id,)
                 ).fetchall()
             else:
                 rows = connection.execute(
