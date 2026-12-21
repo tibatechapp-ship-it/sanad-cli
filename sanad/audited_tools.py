@@ -25,6 +25,15 @@ class ToolInvocationBindingError(PermissionError):
 
 
 @dataclass(frozen=True, slots=True)
+class PendingToolInvocation:
+    task_id: str
+    run_id: str
+    tool_call_id: str
+    tool: str
+    started_event_hash: str
+
+
+@dataclass(frozen=True, slots=True)
 class AuditedToolResult:
     tool_call_id: str
     task_id: str
@@ -64,6 +73,60 @@ class AuditedToolBroker:
                 run_id=run_id, source_kind="tool", source_id=call_id,
                 payload=payload,
             )
+        )
+
+    def list_pending(self, *, task_id: str | None = None) -> tuple[PendingToolInvocation, ...]:
+        """Return started calls without a terminal or successful reconciliation event."""
+        events = self.registry.events.list_events(task_id=task_id, limit=10000)
+        grouped: dict[tuple[str, str], list[EventRecord]] = {}
+        for event in events:
+            if event.source_kind == "tool":
+                grouped.setdefault((event.task_id, event.source_id), []).append(event)
+        pending = []
+        terminal = {"tool.invocation.completed", "tool.invocation.denied",
+                    "tool.invocation.failed", "tool.invocation.reconciled"}
+        for (bound_task, call_id), history in grouped.items():
+            if not any(e.event_type == "tool.invocation.started" for e in history):
+                continue
+            if any(e.event_type in terminal for e in history):
+                continue
+            started = next(e for e in history if e.event_type == "tool.invocation.started")
+            pending.append(PendingToolInvocation(
+                bound_task, started.run_id or "", call_id,
+                str(started.payload.get("tool", "")), started.event_hash,
+            ))
+        return tuple(sorted(pending, key=lambda item: (item.task_id, item.tool_call_id)))
+
+    def reconcile_interrupted(
+        self, *, task_id: str, run_id: str, tool_call_id: str,
+        outcome: str, evidence: tuple[str, ...] | list[str] = (),
+    ) -> EventRecord:
+        """Record external evidence for a started call; never execute or replay it."""
+        if outcome not in {"completed", "not_started", "unknown"}:
+            raise ValueError("outcome must be completed, not_started, or unknown")
+        refs = tuple(evidence)
+        if any(not isinstance(item, str) or not item.strip() or len(item) > 512 for item in refs):
+            raise ValueError("evidence references must be non-empty strings of at most 512 characters")
+        if outcome in {"completed", "not_started"} and not refs:
+            raise ValueError("completed/not_started reconciliation requires evidence references")
+        history = [event for event in self.registry.events.list_events(task_id=task_id, limit=10000)
+                   if event.source_kind == "tool" and event.source_id == tool_call_id]
+        started = next((event for event in history
+                        if event.event_type == "tool.invocation.started"), None)
+        if started is None or started.run_id != run_id:
+            raise ToolInvocationBindingError("no matching started invocation exists")
+        if any(event.event_type in {
+            "tool.invocation.completed", "tool.invocation.denied",
+            "tool.invocation.failed", "tool.invocation.reconciled",
+        } for event in history):
+            raise ToolInvocationConflict("invocation already has a terminal event")
+        event_type = ("tool.invocation.reconciled" if outcome != "unknown"
+                      else "tool.invocation.reconciliation_unknown")
+        return self._append(
+            event_type=event_type, task_id=task_id, run_id=run_id,
+            call_id=tool_call_id,
+            payload={"outcome": outcome, "evidence": list(refs),
+                     "started_event_hash": started.event_hash},
         )
 
     def invoke(
