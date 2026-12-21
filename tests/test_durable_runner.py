@@ -1,8 +1,13 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from sanad.durable_runner import DurableTaskRunner
+from sanad.audited_tools import AuditedToolBroker
+from sanad.storage import TaskRegistry
+from sanad.tool_broker import ToolBroker, ToolPolicy
+from sanad.workspace import WorkspaceManager
 from sanad.runtime_store import RuntimeCheckpointStore
 from sanad.task_runner import Execution, Plan, Task, TaskStatus, Verification
 
@@ -119,6 +124,65 @@ class DurableRunnerTests(unittest.TestCase):
         )
         self.assertEqual(result.status, TaskStatus.BLOCKED)
         self.assertEqual(store.load("run-4").status, "blocked")
+
+
+    def test_resume_is_gated_by_pending_audited_tool_invocation(self):
+        backend = Backend([])
+        store = RuntimeCheckpointStore(self.db)
+        registry = TaskRegistry(self.db)
+        task_record = registry.create_task(
+            task_id="task-7", goal="inspect", acceptance_criteria=["verified"],
+        )
+        task_record = registry.transition_task(
+            "task-7", "ready", expected_version=task_record.version,
+        )
+        registry.transition_task(
+            "task-7", "running", expected_version=task_record.version,
+        )
+        store.create(run_id="run-7", task_id="task-7", state={
+            "task": {"goal": "inspect", "workspace": "/workspace", "max_attempts": 2},
+            "plan": {"steps": ["inspect"], "acceptance_criteria": ["verified"]},
+            "attempt": 1, "failures": [], "phase": "verification_pending",
+            "execution": {"changed": True, "summary": "observed",
+                          "evidence": ["tool:started"], "blocked_reason": None},
+        })
+        workspace = Path(self.temp.name) / "workspace"
+        workspace.mkdir()
+        (workspace / "input.txt").write_text("input", encoding="utf-8")
+        audited = AuditedToolBroker(
+            ToolBroker(WorkspaceManager(workspace)), registry, store,
+            lambda task: ToolPolicy(),
+        )
+        with patch("sanad.audited_tools.ToolBroker.invoke", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                audited.invoke(
+                    task_id="task-7", run_id="run-7", tool_call_id="call-7",
+                    name="workspace.read", arguments={"path": "input.txt"},
+                )
+
+        runner = DurableTaskRunner(backend, store, audited_tools=audited)
+        blocked = runner.resume("run-7")
+        self.assertEqual(blocked.status, TaskStatus.BLOCKED)
+        self.assertEqual(backend.verify_calls, 0)
+        self.assertEqual(store.load("run-7").state["phase"], "tool_reconciliation_required")
+
+        audited.reconcile_interrupted(
+            task_id="task-7", run_id="run-7", tool_call_id="call-7",
+            outcome="unknown",
+        )
+        still_blocked = runner.resume("run-7")
+        self.assertEqual(still_blocked.status, TaskStatus.BLOCKED)
+        self.assertEqual(backend.verify_calls, 0)
+
+        audited.reconcile_interrupted(
+            task_id="task-7", run_id="run-7", tool_call_id="call-7",
+            outcome="completed", evidence=("external-observation:call-7",),
+        )
+        resumed = runner.resume("run-7")
+        self.assertEqual(resumed.status, TaskStatus.COMPLETED)
+        self.assertEqual(backend.execute_calls, 0)
+        self.assertEqual(backend.verify_calls, 1)
+
 
 
 if __name__ == "__main__":
