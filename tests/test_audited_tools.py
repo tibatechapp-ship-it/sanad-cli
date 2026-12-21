@@ -102,6 +102,55 @@ class AuditedToolBrokerTests(unittest.TestCase):
                 name="workspace.read", arguments={"path": "input.txt"},
             )
 
+    def test_unexpected_tool_exception_remains_pending_for_reconciliation(self):
+        with patch("sanad.audited_tools.ToolBroker.invoke", side_effect=RuntimeError("uncertain side effect")):
+            with self.assertRaises(RuntimeError):
+                self.broker.invoke(
+                    task_id="task-1", run_id="run-1", tool_call_id="call-uncertain",
+                    name="workspace.read", arguments={"path": "input.txt"},
+                )
+        pending = self.broker.list_pending(task_id="task-1")
+        self.assertEqual([item.tool_call_id for item in pending], ["call-uncertain"])
+
+    def test_atomic_finalization_closes_gate_against_later_calls(self):
+        self.broker.invoke(
+            task_id="task-1", run_id="run-1", tool_call_id="call-finalize",
+            name="workspace.read", arguments={"path": "input.txt"},
+        )
+        checkpoint = self.runtime.load("run-1")
+        self.assertTrue(self.broker.finalize_run_if_no_pending(
+            run_id="run-1", expected_revision=checkpoint.revision,
+            state={"phase": "terminal"},
+        ))
+        self.assertEqual(self.runtime.load("run-1").status, "completed")
+        with self.assertRaises(ToolInvocationBindingError):
+            self.broker.invoke(
+                task_id="task-1", run_id="run-1", tool_call_id="call-after-close",
+                name="workspace.read", arguments={"path": "input.txt"},
+            )
+
+    def test_pending_invocation_prevents_atomic_finalization(self):
+        with patch("sanad.audited_tools.ToolBroker.invoke", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.broker.invoke(
+                    task_id="task-1", run_id="run-1", tool_call_id="call-pending",
+                    name="workspace.read", arguments={"path": "input.txt"},
+                )
+        checkpoint = self.runtime.load("run-1")
+        self.assertFalse(self.broker.finalize_run_if_no_pending(
+            run_id="run-1", expected_revision=checkpoint.revision,
+            state={"phase": "terminal"},
+        ))
+        self.assertEqual(self.runtime.load("run-1").status, "running")
+
+    def test_registry_and_runtime_must_share_database(self):
+        other = RuntimeCheckpointStore(Path(self.temp.name) / "other.sqlite3")
+        with self.assertRaisesRegex(ValueError, "share one SQLite database"):
+            AuditedToolBroker(
+                ToolBroker(WorkspaceManager(self.workspace)), self.registry, other,
+                lambda task: ToolPolicy(),
+            )
+
     def test_raw_arguments_and_result_content_are_not_persisted(self):
         secret = "never-store-this-content"
         self.broker.invoke(
