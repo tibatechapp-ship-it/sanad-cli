@@ -143,6 +143,8 @@ class AuditedToolBroker:
         checkpoint = self.runtime.load(run_id)
         if checkpoint.task_id != task_id:
             raise ToolInvocationBindingError("run is not bound to the requested task")
+        if checkpoint.status != "running":
+            raise ToolInvocationBindingError("tool calls require an active runtime checkpoint")
         task = self.registry.get_task(task_id)
         if task.status.value != "running":
             raise ToolInvocationBindingError("tool calls require a running task")
