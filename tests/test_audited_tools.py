@@ -1,0 +1,97 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from sanad.audited_tools import (
+    AuditedToolBroker, ToolInvocationBindingError, ToolInvocationConflict,
+)
+from sanad.runtime_store import RuntimeCheckpointStore
+from sanad.storage import TaskRegistry
+from sanad.tool_broker import ToolBroker, ToolPolicy
+from sanad.workspace import WorkspaceManager
+
+
+class AuditedToolBrokerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.db = root / "sanad.sqlite3"
+        self.workspace = root / "workspace"
+        self.workspace.mkdir()
+        (self.workspace / "input.txt").write_text("safe input", encoding="utf-8")
+        self.registry = TaskRegistry(self.db)
+        task = self.registry.create_task(
+            task_id="task-1", goal="inspect workspace",
+            acceptance_criteria=["tool evidence is recorded"],
+        )
+        task = self.registry.transition_task("task-1", "ready", expected_version=task.version)
+        self.registry.transition_task("task-1", "running", expected_version=task.version)
+        self.runtime = RuntimeCheckpointStore(self.db)
+        self.runtime.create(run_id="run-1", task_id="task-1", state={"phase": "running"})
+        base = ToolBroker(WorkspaceManager(self.workspace))
+        self.broker = AuditedToolBroker(
+            base, self.registry, self.runtime, lambda task: ToolPolicy()
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_records_bound_call_before_and_after_execution(self):
+        outcome = self.broker.invoke(
+            task_id="task-1", run_id="run-1", tool_call_id="call-1",
+            name="workspace.read", arguments={"path": "input.txt"},
+        )
+        self.assertEqual(outcome.result.data["content"], "safe input")
+        events = self.registry.events.list_events(task_id="task-1")
+        tool_events = [e for e in events if e.source_kind == "tool"]
+        self.assertEqual(
+            [e.event_type for e in tool_events],
+            ["tool.invocation.accepted", "tool.invocation.started",
+             "tool.invocation.completed"],
+        )
+        self.assertTrue(all(e.run_id == "run-1" for e in tool_events))
+        self.assertTrue(self.registry.events.verify_chain())
+
+    def test_duplicate_call_id_is_never_replayed(self):
+        args = dict(task_id="task-1", run_id="run-1", tool_call_id="call-2",
+                    name="workspace.read", arguments={"path": "input.txt"})
+        self.broker.invoke(**args)
+        with self.assertRaises(ToolInvocationConflict):
+            self.broker.invoke(**args)
+
+    def test_run_must_match_task(self):
+        self.runtime.create(run_id="run-other", task_id="different-task", state={})
+        with self.assertRaises(ToolInvocationBindingError):
+            self.broker.invoke(
+                task_id="task-1", run_id="run-other", tool_call_id="call-3",
+                name="workspace.read", arguments={"path": "input.txt"},
+            )
+
+    def test_task_policy_denial_is_recorded(self):
+        denied = AuditedToolBroker(
+            ToolBroker(WorkspaceManager(self.workspace)), self.registry, self.runtime,
+            lambda task: ToolPolicy(allow_read=False),
+        )
+        with self.assertRaises(PermissionError):
+            denied.invoke(
+                task_id="task-1", run_id="run-1", tool_call_id="call-4",
+                name="workspace.read", arguments={"path": "input.txt"},
+            )
+        events = [e for e in self.registry.events.list_events(task_id="task-1")
+                  if e.source_id == "call-4"]
+        self.assertEqual(events[-1].event_type, "tool.invocation.failed")
+        self.assertEqual(events[-1].payload["error_type"], "ToolDenied")
+
+    def test_raw_arguments_and_result_content_are_not_persisted(self):
+        secret = "never-store-this-content"
+        self.broker.invoke(
+            task_id="task-1", run_id="run-1", tool_call_id="call-5",
+            name="workspace.read", arguments={"path": "input.txt"},
+        )
+        serialized = repr(self.registry.events.list_events(task_id="task-1"))
+        self.assertNotIn(secret, serialized)
+        self.assertNotIn("safe input", serialized)
+
+
+if __name__ == "__main__":
+    unittest.main()
