@@ -51,12 +51,14 @@ def _command_argv(command_id: str) -> tuple[str, ...]:
         executable = shutil.which("git")
         if executable is None:
             raise CommandExecutionError("git executable is unavailable")
+        safe_git = (executable, "-c", "core.fsmonitor=false",
+                    "-c", "core.hooksPath=/dev/null")
         commands = {
-            "git.status": (executable, "status", "--short", "--branch"),
-            "git.diff_check": (executable, "diff", "--check", "--no-ext-diff"),
-            "git.diff_stat": (executable, "diff", "--stat", "--no-ext-diff", "--no-color"),
-            "git.diff": (executable, "diff", "--no-ext-diff", "--no-color"),
-            "git.rev_parse": (executable, "rev-parse", "--show-toplevel"),
+            "git.status": safe_git + ("status", "--short", "--branch"),
+            "git.diff_check": safe_git + ("diff", "--check", "--no-ext-diff", "--no-textconv"),
+            "git.diff_stat": safe_git + ("diff", "--stat", "--no-ext-diff", "--no-textconv", "--no-color"),
+            "git.diff": safe_git + ("diff", "--no-ext-diff", "--no-textconv", "--no-color"),
+            "git.rev_parse": safe_git + ("rev-parse", "--show-toplevel"),
         }
     else:
         python = sys.executable
@@ -88,10 +90,10 @@ class RestrictedCommandRunner:
         if isinstance(allowed_commands, (str, bytes)):
             raise TypeError("allowed_commands must be a sequence of command IDs")
         commands = tuple(allowed_commands)
-        if len(set(commands)) != len(commands) or any(
-            not isinstance(item, str) or item not in COMMAND_IDS for item in commands
-        ):
-            raise ValueError("allowed_commands contains an unknown or duplicate command ID")
+        if any(not isinstance(item, str) or item not in COMMAND_IDS for item in commands):
+            raise ValueError("allowed_commands contains an unknown command ID")
+        if len(set(commands)) != len(commands):
+            raise ValueError("allowed_commands contains duplicate command IDs")
         self.workspace = workspace
         self.allowed_commands = frozenset(commands)
         self.timeout_seconds = timeout_seconds
