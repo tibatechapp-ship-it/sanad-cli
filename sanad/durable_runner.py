@@ -208,13 +208,29 @@ class DurableTaskRunner:
                                   + ", ".join(item.tool_call_id for item in pending))
                         state.update(phase="tool_reconciliation_required", summary=reason,
                                      failures=[reason],
+                                     phase_before_tool_reconciliation="verification_pending",
                                      pending_tool_call_ids=[item.tool_call_id for item in pending])
                         self._save(run_id, checkpoint, state, "blocked")
                         return TaskResult(TaskStatus.BLOCKED, attempt, reason,
                                           evidence, (reason,))
                     state.update(phase="terminal", summary=execution.summary,
                                  evidence=list(evidence), failures=[])
-                    self._save(run_id, checkpoint, state, "completed")
+                    if self.audited_tools is not None:
+                        completed = self.audited_tools.finalize_run_if_no_pending(
+                            run_id=run_id, expected_revision=checkpoint.revision, state=state,
+                        )
+                        if not completed:
+                            reason = "verification passed but audited tool invocations remain unresolved"
+                            state.update(
+                                phase="tool_reconciliation_required", summary=reason,
+                                failures=[reason],
+                                phase_before_tool_reconciliation="verification_pending",
+                            )
+                            self._save(run_id, checkpoint, state, "blocked")
+                            return TaskResult(TaskStatus.BLOCKED, attempt, reason,
+                                              evidence, (reason,))
+                    else:
+                        self._save(run_id, checkpoint, state, "completed")
                     return TaskResult(TaskStatus.COMPLETED, attempt, execution.summary, evidence)
                 failures = verification.failures or (
                     ("verifier passed without evidence",) if verification.passed
