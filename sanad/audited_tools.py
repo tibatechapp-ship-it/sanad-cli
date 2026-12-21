@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .runtime_store import RuntimeCheckpointStore
-from .storage import EventRecord, TaskRecord, TaskRegistry, _utc_now
+from .storage import EventRecord, TaskRecord, TaskRegistry
 from .tool_broker import ToolBroker, ToolDenied, ToolPolicy, ToolResult
 
 
