@@ -15,6 +15,7 @@ from .tool_broker import ToolBroker, ToolDenied, ToolPolicy, ToolRequestError, T
 from .audited_tools import AuditedToolBroker, AuditedToolResult, PendingToolInvocation, ToolInvocationBindingError, ToolInvocationConflict
 from .command_execution import CommandExecutionError, CommandOutcome, RestrictedCommandRunner
 from .execution_backend import CommandExecutionResult, ExecutionBackend
+from .runtime import RuntimeComposition
 from .workspace import WorkspaceError, WorkspaceManager
 
 __all__ = [
@@ -27,6 +28,6 @@ __all__ = [
     "ToolBroker", "ToolDenied", "ToolPolicy", "ToolRequestError", "ToolResult",
     "WorkspaceError", "WorkspaceManager",
     "CommandExecutionError", "CommandOutcome", "RestrictedCommandRunner",
-    "CommandExecutionResult", "ExecutionBackend",
+    "CommandExecutionResult", "ExecutionBackend", "RuntimeComposition",
     "AuditedToolBroker", "AuditedToolResult", "PendingToolInvocation", "ToolInvocationBindingError", "ToolInvocationConflict",
 ]
