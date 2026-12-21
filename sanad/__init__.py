@@ -12,6 +12,7 @@ from .storage import (
     TaskRegistry, TaskRecord, VersionConflict,
 )
 from .tool_broker import ToolBroker, ToolDenied, ToolPolicy, ToolRequestError, ToolResult
+from .audited_tools import AuditedToolBroker, AuditedToolResult, ToolInvocationBindingError, ToolInvocationConflict
 from .workspace import WorkspaceError, WorkspaceManager
 
 __all__ = [
@@ -23,4 +24,5 @@ __all__ = [
     "TaskRegistry", "TaskRecord", "VersionConflict",
     "ToolBroker", "ToolDenied", "ToolPolicy", "ToolRequestError", "ToolResult",
     "WorkspaceError", "WorkspaceManager",
+    "AuditedToolBroker", "AuditedToolResult", "ToolInvocationBindingError", "ToolInvocationConflict",
 ]
