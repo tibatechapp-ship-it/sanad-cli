@@ -15,9 +15,49 @@ from .task_runner import (
 
 
 class DurableTaskRunner:
-    def __init__(self, backend: AgentBackend, store: RuntimeCheckpointStore) -> None:
+    def __init__(self, backend: AgentBackend, store: RuntimeCheckpointStore,
+                 audited_tools: Any | None = None) -> None:
         self.backend = backend
         self.store = store
+        self.audited_tools = audited_tools
+
+    def _pending_tools(self, task_id: str, run_id: str) -> tuple[Any, ...]:
+        if self.audited_tools is None:
+            return ()
+        pending = self.audited_tools.list_pending(task_id=task_id)
+        return tuple(item for item in pending if item.run_id == run_id)
+
+    def _block_for_pending_tools(self, run_id: str, checkpoint: Any) -> TaskResult | None:
+        pending = self._pending_tools(checkpoint.task_id, run_id)
+        state = checkpoint.state
+        if pending:
+            reason = ("runtime is blocked: unresolved audited tool invocation(s): "
+                      + ", ".join(item.tool_call_id for item in pending))
+            if state.get("phase") != "tool_reconciliation_required":
+                state["phase_before_tool_reconciliation"] = state.get("phase")
+            state.update(phase="tool_reconciliation_required", summary=reason,
+                         failures=[reason],
+                         pending_tool_call_ids=[item.tool_call_id for item in pending])
+            self._save(run_id, checkpoint, state, "blocked")
+            return TaskResult(TaskStatus.BLOCKED, state.get("attempt", 0), reason,
+                              failures=(reason,))
+        if state.get("phase") == "tool_reconciliation_required":
+            previous = state.pop("phase_before_tool_reconciliation", None)
+            state.pop("pending_tool_call_ids", None)
+            if previous == "executing":
+                reason = ("tool invocation is reconciled, but the enclosing backend call "
+                          "was interrupted; backend reconciliation is still required")
+                state.update(phase="reconciliation_required", summary=reason, failures=[reason])
+                self._save(run_id, checkpoint, state, "blocked")
+                return TaskResult(TaskStatus.BLOCKED, state.get("attempt", 0), reason,
+                                  failures=(reason,))
+            if previous not in {"ready_to_execute", "verification_pending"}:
+                previous = "ready_to_execute"
+            state["phase"] = previous
+            state.pop("summary", None)
+            state["failures"] = []
+            checkpoint = self._save(run_id, checkpoint, state, "running")
+        return None
 
     @staticmethod
     def _plan_dict(plan: Plan) -> dict[str, Any]:
@@ -56,6 +96,11 @@ class DurableTaskRunner:
         return self._advance(run_id)
 
     def resume(self, run_id: str) -> TaskResult:
+        checkpoint = self.store.load(run_id)
+        state = checkpoint.state
+        tool_block = self._block_for_pending_tools(run_id, checkpoint)
+        if tool_block is not None:
+            return tool_block
         checkpoint = self.store.load(run_id)
         state = checkpoint.state
         if checkpoint.status in {"completed", "blocked", "failed"}:
@@ -156,9 +201,36 @@ class DurableTaskRunner:
                 verification = self.backend.verify(task, plan, execution)
                 evidence = tuple(dict.fromkeys(execution.evidence + verification.evidence))
                 if verification.passed and verification.evidence:
+                    # A task cannot become complete while any audited call remains unresolved.
+                    pending = self._pending_tools(checkpoint.task_id, run_id)
+                    if pending:
+                        reason = ("verification passed but audited tool invocations remain unresolved: "
+                                  + ", ".join(item.tool_call_id for item in pending))
+                        state.update(phase="tool_reconciliation_required", summary=reason,
+                                     failures=[reason],
+                                     phase_before_tool_reconciliation="verification_pending",
+                                     pending_tool_call_ids=[item.tool_call_id for item in pending])
+                        self._save(run_id, checkpoint, state, "blocked")
+                        return TaskResult(TaskStatus.BLOCKED, attempt, reason,
+                                          evidence, (reason,))
                     state.update(phase="terminal", summary=execution.summary,
                                  evidence=list(evidence), failures=[])
-                    self._save(run_id, checkpoint, state, "completed")
+                    if self.audited_tools is not None:
+                        completed = self.audited_tools.finalize_run_if_no_pending(
+                            run_id=run_id, expected_revision=checkpoint.revision, state=state,
+                        )
+                        if not completed:
+                            reason = "verification passed but audited tool invocations remain unresolved"
+                            state.update(
+                                phase="tool_reconciliation_required", summary=reason,
+                                failures=[reason],
+                                phase_before_tool_reconciliation="verification_pending",
+                            )
+                            self._save(run_id, checkpoint, state, "blocked")
+                            return TaskResult(TaskStatus.BLOCKED, attempt, reason,
+                                              evidence, (reason,))
+                    else:
+                        self._save(run_id, checkpoint, state, "completed")
                     return TaskResult(TaskStatus.COMPLETED, attempt, execution.summary, evidence)
                 failures = verification.failures or (
                     ("verifier passed without evidence",) if verification.passed

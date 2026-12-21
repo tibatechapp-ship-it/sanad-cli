@@ -36,3 +36,23 @@ ready = registry.transition_task(
 )
 assert registry.events.verify_chain()
 ```
+
+
+## Tool invocation audit lifecycle
+
+`AuditedToolBroker` binds each workspace call to an existing RUNNING task and a durable runtime checkpoint whose `task_id` matches the request. A task-specific policy resolver supplies the capabilities used for that invocation.
+
+Before dispatch, one SQLite transaction appends `tool.invocation.accepted` and `tool.invocation.started`. After dispatch it appends `tool.invocation.completed` or `tool.invocation.denied`. An unexpected exception leaves the `started` event unresolved because the operation may have produced a side effect before failing. Events carry the task ID, run ID, call ID, tool name, argument digest, result digest, and evidence references; raw arguments, contents, and exception messages are excluded.
+
+A repeated call ID is rejected. `list_pending()` exposes surviving `started` events without a terminal event. `reconcile_interrupted()` records an externally supported `completed` or `not_started` outcome; both require evidence references. An `unknown` outcome remains pending. Reconciliation never replays the tool; a proven `not_started` operation must use a fresh call ID for any later attempt. This is an at-most-once replay guard, not an exactly-once guarantee for external side effects.
+
+The runtime checkpoint and task event store must use the same SQLite file for audited runtime integration. Event append failure before dispatch prevents execution. Failure to append the terminal event after a tool side effect leaves the durable `started` event as an unresolved invocation requiring reconciliation.
+
+
+## Runtime gate for audited tool calls
+
+When a durable runner is configured with an `AuditedToolBroker`, it checks pending calls for the checkpoint's exact task/run before resuming and again before marking a verified run complete. An unresolved or `unknown` call moves the checkpoint to `tool_reconciliation_required` and keeps the run blocked. Once all calls are reconciled, a previously saved verification phase can resume without replaying the backend execution. If the saved phase was `executing`, the enclosing backend call remains separately subject to backend interruption reconciliation.
+
+The runtime gate is opt-in at construction time for compatibility: production wiring must pass the same `AuditedToolBroker` instance to `DurableTaskRunner`. Event history scans used by pending-call detection are unbounded (`list_events(limit=None)`) so old pending calls are not silently omitted by a fixed 10,000-event window.
+
+The audited runtime integration requires one shared SQLite database. Invocation start and verified completion serialize through `BEGIN IMMEDIATE`: either the invocation is durably started first and completion sees it as pending, or completion closes the run gate first and later invocations are rejected. Checkpoint completion and gate closure are committed in the same transaction. Unexpected tool exceptions remain pending because the side effect may have occurred before the exception. This closes the local SQLite check-then-complete race; it is not a distributed transaction or an exactly-once guarantee for external systems. Evidence references supplied during reconciliation are recorded but are not independently authenticated by this layer.
