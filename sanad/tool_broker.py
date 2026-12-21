@@ -47,11 +47,11 @@ class ToolPolicy:
                 raise ValueError(f"{name} must be between 1 and 16777216")
         if not isinstance(self.allowed_commands, tuple):
             raise TypeError("allowed_commands must be a tuple of command IDs")
-        if len(set(self.allowed_commands)) != len(self.allowed_commands) or any(
-            not isinstance(item, str) or item not in COMMAND_IDS
-            for item in self.allowed_commands
-        ):
-            raise ValueError("allowed_commands contains an unknown or duplicate command ID")
+        if any(not isinstance(item, str) or item not in COMMAND_IDS
+               for item in self.allowed_commands):
+            raise ValueError("allowed_commands contains an unknown command ID")
+        if len(set(self.allowed_commands)) != len(self.allowed_commands):
+            raise ValueError("allowed_commands contains duplicate command IDs")
         if type(self.command_timeout_seconds) is not int or not 1 <= self.command_timeout_seconds <= 600:
             raise ValueError("command_timeout_seconds must be between 1 and 600")
         if type(self.max_command_output_bytes) is not int or not 1024 <= self.max_command_output_bytes <= 10_485_760:
@@ -150,7 +150,6 @@ class ToolBroker:
             raise
         except (OSError, RuntimeError, ValueError) as exc:
             raise ToolRequestError(str(exc)) from exc
-        import hashlib
         output_hash = hashlib.sha256(outcome.stdout.encode("utf-8")).hexdigest()
         data = {
             "command_id": outcome.command_id,
