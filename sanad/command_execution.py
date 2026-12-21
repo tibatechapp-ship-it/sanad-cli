@@ -129,6 +129,7 @@ class RestrictedCommandRunner:
         argv = _command_argv(command_id)
         cwd = self.workspace.resolve(".")
         started = time.monotonic()
+        selector = selectors.DefaultSelector()
         try:
             process = subprocess.Popen(
                 argv,
@@ -142,18 +143,19 @@ class RestrictedCommandRunner:
                 env=self._environment(),
             )
         except OSError as exc:
+            selector.close()
             raise CommandExecutionError(f"could not start {command_id}: {type(exc).__name__}") from exc
 
-        assert process.stdout is not None
-        selector = selectors.DefaultSelector()
         output = bytearray()
         timed_out = False
         output_limited = False
-        descriptor = process.stdout.fileno()
-        os.set_blocking(descriptor, False)
-        selector.register(process.stdout, selectors.EVENT_READ)
-        deadline = started + self.timeout_seconds
         try:
+            if process.stdout is None:
+                raise CommandExecutionError("subprocess stdout pipe was not created")
+            descriptor = process.stdout.fileno()
+            os.set_blocking(descriptor, False)
+            selector.register(process.stdout, selectors.EVENT_READ)
+            deadline = started + self.timeout_seconds
             while selector.get_map():
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -185,8 +187,7 @@ class RestrictedCommandRunner:
                 self._kill_process_group(process)
                 process.wait(timeout=2)
         except BaseException:
-            # Cancellation or an unexpected supervisor error must not orphan
-            # a process tree that was started under this task's capability.
+            # Cancellation or a supervisor error must not orphan a process tree.
             self._kill_process_group(process)
             try:
                 process.wait(timeout=2)
@@ -195,7 +196,8 @@ class RestrictedCommandRunner:
             raise
         finally:
             selector.close()
-            process.stdout.close()
+            if process.stdout is not None:
+                process.stdout.close()
 
         duration_ms = int((time.monotonic() - started) * 1000)
         return CommandOutcome(
