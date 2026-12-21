@@ -13,7 +13,6 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Sequence
 
 from .workspace import WorkspaceManager
@@ -185,6 +184,15 @@ class RestrictedCommandRunner:
             except subprocess.TimeoutExpired:
                 self._kill_process_group(process)
                 process.wait(timeout=2)
+        except BaseException:
+            # Cancellation or an unexpected supervisor error must not orphan
+            # a process tree that was started under this task's capability.
+            self._kill_process_group(process)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            raise
         finally:
             selector.close()
             process.stdout.close()
