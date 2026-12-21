@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from sanad.audited_tools import (
@@ -79,8 +80,27 @@ class AuditedToolBrokerTests(unittest.TestCase):
             )
         events = [e for e in self.registry.events.list_events(task_id="task-1")
                   if e.source_id == "call-4"]
-        self.assertEqual(events[-1].event_type, "tool.invocation.failed")
+        self.assertEqual(events[-1].event_type, "tool.invocation.denied")
         self.assertEqual(events[-1].payload["error_type"], "ToolDenied")
+
+    def test_interrupted_call_id_is_not_replayed(self):
+        with patch("sanad.audited_tools.ToolBroker.invoke", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.broker.invoke(
+                    task_id="task-1", run_id="run-1", tool_call_id="call-interrupted",
+                    name="workspace.read", arguments={"path": "input.txt"},
+                )
+        events = [e for e in self.registry.events.list_events(task_id="task-1")
+                  if e.source_id == "call-interrupted"]
+        self.assertEqual(
+            [e.event_type for e in events],
+            ["tool.invocation.accepted", "tool.invocation.started"],
+        )
+        with self.assertRaises(ToolInvocationConflict):
+            self.broker.invoke(
+                task_id="task-1", run_id="run-1", tool_call_id="call-interrupted",
+                name="workspace.read", arguments={"path": "input.txt"},
+            )
 
     def test_raw_arguments_and_result_content_are_not_persisted(self):
         secret = "never-store-this-content"
