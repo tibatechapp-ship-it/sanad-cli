@@ -122,7 +122,14 @@ class AuditedToolBrokerTests(unittest.TestCase):
             run_id="run-1", expected_revision=checkpoint.revision,
             state={"phase": "terminal"},
         ))
-        self.assertEqual(self.runtime.load("run-1").status, "completed")
+        completed_checkpoint = self.runtime.load("run-1")
+        self.assertEqual(completed_checkpoint.status, "completed")
+        # Simulate a stale orchestration attempt: the persistent gate must still
+        # reject dispatch even if a caller incorrectly reopens the checkpoint.
+        self.runtime.save(
+            "run-1", expected_revision=completed_checkpoint.revision,
+            state={"phase": "running"}, status="running",
+        )
         with self.assertRaises(ToolInvocationBindingError):
             self.broker.invoke(
                 task_id="task-1", run_id="run-1", tool_call_id="call-after-close",
