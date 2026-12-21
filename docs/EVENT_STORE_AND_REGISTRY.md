@@ -42,7 +42,7 @@ assert registry.events.verify_chain()
 
 `AuditedToolBroker` binds each workspace call to an existing RUNNING task and a durable runtime checkpoint whose `task_id` matches the request. A task-specific policy resolver supplies the capabilities used for that invocation.
 
-Before dispatch, one SQLite transaction appends `tool.invocation.accepted` and `tool.invocation.started`. After dispatch it appends one of `tool.invocation.completed`, `tool.invocation.denied`, or `tool.invocation.failed`. Events carry the task ID, run ID, call ID, tool name, argument digest, result digest, and evidence references; raw arguments, contents, and exception messages are excluded.
+Before dispatch, one SQLite transaction appends `tool.invocation.accepted` and `tool.invocation.started`. After dispatch it appends `tool.invocation.completed` or `tool.invocation.denied`. An unexpected exception leaves the `started` event unresolved because the operation may have produced a side effect before failing. Events carry the task ID, run ID, call ID, tool name, argument digest, result digest, and evidence references; raw arguments, contents, and exception messages are excluded.
 
 A repeated call ID is rejected. `list_pending()` exposes surviving `started` events without a terminal event. `reconcile_interrupted()` records an externally supported `completed` or `not_started` outcome; both require evidence references. An `unknown` outcome remains pending. Reconciliation never replays the tool; a proven `not_started` operation must use a fresh call ID for any later attempt. This is an at-most-once replay guard, not an exactly-once guarantee for external side effects.
 
