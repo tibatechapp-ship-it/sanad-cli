@@ -1,6 +1,7 @@
 """SANAD coordinator core public API."""
 from .dag import DependencyGraphError, TaskNode, build_execution_order
 from .durable_runner import DurableTaskRunner
+from .runtime_composition import RuntimeComposition, RuntimeCompositionError
 from .runtime_store import (
     CheckpointConflict, CheckpointError, CheckpointNotFound,
     RunCheckpoint, RuntimeCheckpointStore,
@@ -20,6 +21,7 @@ from .workspace import WorkspaceError, WorkspaceManager
 __all__ = [
     "CheckpointConflict", "CheckpointError", "CheckpointNotFound",
     "RunCheckpoint", "RuntimeCheckpointStore", "DurableTaskRunner",
+    "RuntimeComposition", "RuntimeCompositionError",
     "DependencyGraphError", "InvalidTransition", "TaskNode", "TaskStatus",
     "build_execution_order", "dispatchable_task_ids", "tasks_ready_to_transition",
     "transition", "DependencyNotReady", "EventStore", "IdempotencyConflict",
